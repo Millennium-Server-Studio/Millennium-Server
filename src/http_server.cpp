@@ -374,6 +374,18 @@ void App::registerRoutes() {
         res.body = "";
     });
 
+    // 客户端错误上报端点：官方客户端把异常/弹窗错误（含错误码）POST 到这里。
+    // 完整落盘用于定位「驗證無效 (5001)」这类客户端侧错误的真实来源。
+    srv.Post("/gameclient/log", [this](const httplib::Request& req, httplib::Response& res) {
+        if (config_.logRequests) {
+            std::cout << "[gameclient-log] " << req.body.substr(0, 800) << std::endl;
+            std::ofstream gl(config_.dataDir + "/client_errors.log", std::ios::binary | std::ios::app);
+            if (gl) gl << req.body << "\n";
+        }
+        res.status = 200;
+        res.body = "";
+    });
+
     srv.Get("/", [this](const httplib::Request&, httplib::Response& res) {
         res.status = 200;
         res.set_content(buildStatusPage(), "text/html; charset=utf-8");
