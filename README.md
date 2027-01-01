@@ -4,15 +4,50 @@
 
 <h1 align="center">Millennium Server</h1>
 
-《蔚蓝档案》(Blue Archive) Steam 版的原创开源私服，使用 C++20 编写。仅参考官方客户端的公开协议行为，从头实现；不包含任何游戏客户端、游戏资源或 FlatData 数据表，也不引用任何其他私服的源码。
+<p align="center">
+  <b>《蔚蓝档案》(Blue Archive) Steam 版的原创开源私服 · C++20</b>
+</p>
 
-> 本项目仅供学习与研究使用，与 NEXON / NEXON Games 无任何关联。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License: AGPL-3.0"></a>
+  <img src="https://img.shields.io/badge/language-C%2B%2B20-00599C" alt="C++20">
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-lightgrey" alt="Windows x64">
+</p>
 
-## 状态
+---
 
-- 已实现登录所需的前置链路：`server_config`、SDK 配置引导（`na_time_sync` 等）、GTable、Toy SDK（`enterToy` / `signInWithTicket` / NPSN 加密的 `getPolicyList` 等）、IAS/IMS 账号链接（login/link、ticket、game-token、primary-link）。
-- 已实现网关：排队握手（`Queuing_GetCryptoKeys` / `GetTicket` / `GetAuthTicket` / `ProcessWaitingQueue`）、`Account_CheckNexon` / `Account_Auth` / `Account_LoginSync` 及账号、邮件、物品、角色、编队、咖啡厅等基础协议。
-- 已实现客户端元数据公钥补丁与重定向插件，可在真机上把网关指向本机。
+## 关于
+
+Millennium Server 是一个面向《蔚蓝档案》(Blue Archive) Steam 版客户端的**私服实现**，使用 **C++20** 从零编写。
+
+项目的目标是让真实的官方客户端能够连接并游玩一个由社区自托管的服务器。为此我们实现了从客户端启动、账号登录到进入游戏网关的整条链路：
+
+- **客户端引导**：接管客户端启动时获取的 `server_config`，把连接组（ConnectionGroups）指向本机，让客户端知道该连哪里。
+- **SDK / 账号登录**：实现 Nexon SDK 的配置引导、Toy SDK、IAS/IMS 账号链接等接口，完成官方客户端的登录前置流程。
+- **游戏网关**：实现 MX 协议的排队握手与会话加密，以及账号、角色、物品、邮件、编队、咖啡厅等游戏协议。
+- **客户端适配**：提供客户端元数据公钥补丁与 mitmproxy 重定向插件，把客户端网关流量导到本机。
+
+### 设计原则
+
+- **原创实现**：所有代码均为自有实现，仅参考官方客户端的**公开协议行为**（协议号、字段名、加密算法事实），不引用、不复制任何其他私服的源码。
+- **干净仓库**：不包含任何游戏客户端、游戏资源、FlatData 数据表或官方密钥。
+- **可验证**：核心逻辑配有单元测试与 HTTP 端到端测试，`make test` 可一键运行。
+
+> 本项目仅供学习与研究使用，与 NEXON / NEXON Games 无任何关联。请勿用于商业用途。
+
+## 功能状态
+
+| 模块 | 说明 | 状态 |
+| --- | --- | --- |
+| 客户端引导 | `server_config`、ConnectionGroups 回填本机地址 | ✅ |
+| SDK 配置引导 | `na_time_sync`、`na_grclist_query`、GTable、appdetails、country、push-policy 等 | ✅ |
+| Toy SDK | `enterToy` / `signInWithTicket` / `terms` / NPSN 加密的 `getPolicyList` 等 | ✅ |
+| IAS / IMS | login/link、ticket、game-token、primary-link、verify 等 | ✅ |
+| 网关握手 | `Queuing_GetCryptoKeys` / `GetTicket` / `GetAuthTicket` / `ProcessWaitingQueue` | ✅ |
+| 账号协议 | `Account_CheckNexon` / `Account_Auth` / `Account_LoginSync` / 教程 / 生日等 | ✅ |
+| 游戏协议 | 角色、物品、邮件、编队、咖啡厅、商店、记忆大厅、收藏等 | ✅ |
+| 客户端补丁 | 元数据网关公钥补丁（自动/手动，可还原） | ✅ |
+| 重定向插件 | mitmproxy 本地捕获模式，接管网关与 SDK 域名 | ✅ |
 
 ## 构建
 
@@ -22,7 +57,7 @@
 pacman -S mingw-w64-x86_64-gcc mingw-w64-x86_64-openssl mingw-w64-x86_64-zlib mingw-w64-x86_64-sqlite3 make
 ```
 
-第三方头文件已内置在 `third_party/`（nlohmann/json、cpp-httplib）。
+第三方头文件已内置在 `third_party/`（nlohmann/json、cpp-httplib），无需额外下载。
 
 ```bash
 export PATH="/c/msys64/mingw64/bin:/c/msys64/usr/bin:$PATH"
@@ -41,7 +76,14 @@ make run        # 直接运行
 
 配置通过 `config.json`（或 `--config`）提供，常用字段见 `config.example.json`。
 
-## 真机联调（可选）
+### 客户端补丁命令行
+
+```bash
+millennium-server --patch-client  <客户端安装目录> --data-dir data   # 写入自研网关公钥
+millennium-server --restore-client <客户端安装目录> --data-dir data   # 还原官方公钥
+```
+
+## 真机联调
 
 要把 Steam 客户端接到本机，需要两步：
 
@@ -54,17 +96,24 @@ make run        # 直接运行
 
    服务端启动时会把自研的 4096 位网关公钥写进客户端的 `global-metadata.dat`（三段 272/272/255 字节），停止时自动还原；关闭前会留下 `<dataDir>/client_metadata_patch.json` 状态文件。
 
-2. **重定向 server_config**：用 mitmproxy 以本地捕获模式运行 `tools/redirect_client.py`，它只接管 cloudfront 的 `server_config` 请求并回填本机地址，其余流量原样放行：
+2. **重定向流量**：用 mitmproxy 以本地捕获模式运行 `tools/redirect_client.py`：
 
    ```bash
    mitmproxy --mode local:BlueArchive.exe -s tools/redirect_client.py
    ```
 
-   然后从 Steam 启动游戏即可。SDK 登录走官方在线流程，游戏网关落到本机。
+   插件会把官方网关 5100 端口、CloudFront 的 `server_config` 以及 Nexon SDK 域名重写到本机服务端，其余流量（资源 CDN、Steam 等）原样放行。
 
-## 目录
+   然后从 Steam 启动游戏即可。
+
+## 目录结构
 
 - `src/`：网关、协议、存储、加密、SDK/玩具/IAS 登录接口、客户端补丁。
+  - `gateway.cpp`：MX 协议编解码、会话加密、握手。
+  - `handlers.cpp`：按协议号分发的游戏协议处理器。
+  - `ias.cpp` / `toy.cpp` / `sdk.cpp`：SDK 与账号登录链路。
+  - `client_patch.cpp`：客户端元数据公钥补丁。
+  - `config.cpp` / `storage.cpp`：配置与 SQLite 存储。
 - `tests/test_main.cpp`：单元与 HTTP 端到端测试。
 - `tools/redirect_client.py`：mitmproxy 重定向插件。
 - `third_party/`：nlohmann/json、cpp-httplib（各自许可证见其目录）。
@@ -76,3 +125,19 @@ make test
 ```
 
 覆盖编码/加密、协议表、结算、网关编解码与握手、邮件/货币/账号生命周期、SDK/玩具/IAS 接口、完整登录链路（SDK→玩具→IAS→网关→Auth）、并发与重启持久化。
+
+## 许可证
+
+本项目基于 **[GNU Affero General Public License v3.0 (AGPL-3.0)](LICENSE)** 发布。
+
+- 你可以自由地使用、修改、分发本项目。
+- 若你分发修改后的版本，或将其作为网络服务提供，必须以相同许可证公开对应的源代码。
+- 完整条款见仓库根目录的 [LICENSE](LICENSE) 文件。
+
+## 致谢
+
+- [nlohmann/json](https://github.com/nlohmann/json)：JSON 库。
+- [cpp-httplib](https://github.com/yhirose/cpp-httplib)：HTTP 库。
+- [mitmproxy](https://mitmproxy.org/)：本地流量重定向。
+
+> 本项目仅供学习与研究使用，与 NEXON / NEXON Games 无任何关联。
