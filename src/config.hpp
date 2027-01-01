@@ -27,6 +27,8 @@ struct Config {
     bool debugGatewayDump = false;     // 把网关请求/响应明文写入数据目录（仅调试用）
     std::string clientInstallDir;      // Steam install root, e.g. D:\SteamLibrary\steamapps\common\BlueArchive
     bool autoPatchClientMetadata = false; // splice our gateway RSA key into global-metadata.dat at startup
+    bool autoPatchGamescale = false;   // 启动时改写 gamescale.core.dll 的 base URL 到本机（可逆）
+    std::string gamescaleDllPath;      // 默认 <clientInstallDir>/BlueArchive_Data/Plugins/x86_64/gamescale.core.dll
     // 账号身份：与官方 IAS/IMS 会话令牌保持一致（客户端会本地校验一致性）。
     std::string steamId64 = "76561198676230977";   // 本机 Steam 账号的 64 位 ID
     std::string npSn = "20790000042575535";        // Nexon Play 账号 ID（官方 primary guid 用它）

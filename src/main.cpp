@@ -9,6 +9,7 @@
 
 #include "config.hpp"
 #include "client_patch.hpp"
+#include "gamescale_patch.hpp"
 #include "crypto.hpp"
 #include "http_server.hpp"
 
@@ -30,6 +31,8 @@ void printUsage() {
                  "  --admin-key <密钥>   覆盖管理 API 密钥（留空则仅允许本机访问）\n"
                  "  --patch-client <目录>  把自研网关公钥写进该安装目录的 global-metadata.dat 后退出\n"
                  "  --restore-client <目录>  从补丁状态文件还原该安装目录的 global-metadata.dat 后退出\n"
+                 "  --patch-gamescale <目录>  改写该安装目录 gamescale.core.dll 的 base URL 到本机后退出\n"
+                 "  --restore-gamescale <目录>  从状态文件还原 gamescale.core.dll 后退出\n"
                  "  --help               显示此帮助\n"
               << std::endl;
 }
@@ -46,6 +49,8 @@ int main(int argc, char** argv) {
     bool adminKeySet = false;
     std::string patchClientDir;
     std::string restoreClientDir;
+    std::string patchGamescaleDir;
+    std::string restoreGamescaleDir;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -85,6 +90,10 @@ int main(int argc, char** argv) {
             patchClientDir = nextValue("--patch-client");
         } else if (arg == "--restore-client") {
             restoreClientDir = nextValue("--restore-client");
+        } else if (arg == "--patch-gamescale") {
+            patchGamescaleDir = nextValue("--patch-gamescale");
+        } else if (arg == "--restore-gamescale") {
+            restoreGamescaleDir = nextValue("--restore-gamescale");
         } else {
             std::cerr << "未知选项: " << arg << std::endl;
             printUsage();
@@ -150,6 +159,41 @@ int main(int argc, char** argv) {
                 return 1;
             }
             std::cout << "已还原客户端网关公钥" << std::endl;
+            return 0;
+        }
+    }
+
+    // One-shot gamescale.core.dll base-URL patch/restore utilities.
+    if (!patchGamescaleDir.empty() || !restoreGamescaleDir.empty()) {
+        if (!patchGamescaleDir.empty() && !restoreGamescaleDir.empty()) {
+            std::cerr << "--patch-gamescale 与 --restore-gamescale 不能同时使用" << std::endl;
+            return 2;
+        }
+        std::error_code ec;
+        std::string statePath = cfg.dataDir + "/gamescale_patch.json";
+        std::string dllPath = cfg.gamescaleDllPath;
+        if (!patchGamescaleDir.empty()) {
+            std::filesystem::create_directories(cfg.dataDir, ec);
+            if (dllPath.empty()) {
+                dllPath = patchGamescaleDir + "/BlueArchive_Data/Plugins/x86_64/gamescale.core.dll";
+            }
+            std::string err;
+            int n = 0;
+            if (!millennium::applyGamescaleFile(dllPath, cfg.host, cfg.port, statePath, err, n)) {
+                std::cerr << "改写 gamescale.core.dll 失败: " << err << std::endl;
+                return 1;
+            }
+            std::cout << "已改写 gamescale.core.dll base URL（" << n << " 处）: " << dllPath << std::endl;
+            std::cout << "补丁状态文件: " << statePath << std::endl;
+            return 0;
+        }
+        {
+            std::string err;
+            if (!millennium::restoreGamescaleFile(statePath, err)) {
+                std::cerr << "还原 gamescale.core.dll 失败: " << err << std::endl;
+                return 1;
+            }
+            std::cout << "已还原 gamescale.core.dll" << std::endl;
             return 0;
         }
     }

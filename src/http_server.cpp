@@ -14,6 +14,7 @@
 #include "toy.hpp"
 #include "ias.hpp"
 #include "client_patch.hpp"
+#include "gamescale_patch.hpp"
 
 namespace millennium {
 
@@ -152,6 +153,26 @@ bool App::init(std::string& err) {
         }
     }
 
+    // 把 gamescale.core.dll 的 base URL 改写到本机，让原生 SDK 直连我们（绕开 TLS 固定）。
+    if (config_.autoPatchGamescale) {
+        std::string dllPath = config_.gamescaleDllPath;
+        if (dllPath.empty() && !config_.clientInstallDir.empty()) {
+            dllPath = config_.clientInstallDir + "/BlueArchive_Data/Plugins/x86_64/gamescale.core.dll";
+        }
+        if (!dllPath.empty()) {
+            gamescalePatchStatePath_ = config_.dataDir + "/gamescale_patch.json";
+            std::string gsErr;
+            int n = 0;
+            if (applyGamescaleFile(dllPath, config_.host, config_.port == 0 ? 8080 : config_.port,
+                                   gamescalePatchStatePath_, gsErr, n)) {
+                gamescalePatched_ = true;
+                std::cout << "已改写 gamescale.core.dll base URL（" << n << " 处）: " << dllPath << std::endl;
+            } else {
+                std::cerr << "警告：改写 gamescale.core.dll 失败: " << gsErr << std::endl;
+            }
+        }
+    }
+
     {
         std::ifstream logo("assets/logo.png", std::ios::binary);
         if (logo) {
@@ -212,6 +233,15 @@ void App::stop() {
             std::cout << "已恢复客户端网关公钥" << std::endl;
         } else {
             std::cerr << "警告：恢复客户端元数据失败: " << restoreErr << std::endl;
+        }
+    }
+    if (gamescalePatched_ && !gamescalePatchStatePath_.empty()) {
+        std::string gsErr;
+        if (restoreGamescaleFile(gamescalePatchStatePath_, gsErr)) {
+            gamescalePatched_ = false;
+            std::cout << "已还原 gamescale.core.dll" << std::endl;
+        } else {
+            std::cerr << "警告：还原 gamescale.core.dll 失败: " << gsErr << std::endl;
         }
     }
 }

@@ -55,6 +55,8 @@ private:
     Bytes logoBytes_;
     bool clientPatched_ = false;
     std::string clientPatchStatePath_;
+    bool gamescalePatched_ = false;
+    std::string gamescalePatchStatePath_;
 };
 
 } // namespace millennium

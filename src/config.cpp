@@ -111,6 +111,7 @@ Config Config::load(const std::string& path) {
         getString("aesSessionsPath", cfg.aesSessionsPath);
         getInt("threadPool", cfg.threadPool);
         getString("clientInstallDir", cfg.clientInstallDir);
+        getString("gamescaleDllPath", cfg.gamescaleDllPath);
         getString("steamId64", cfg.steamId64);
         getString("npSn", cfg.npSn);
         getString("accountUid", cfg.accountUid);
@@ -118,6 +119,9 @@ Config Config::load(const std::string& path) {
         if (j.contains("debugGatewayDump") && j["debugGatewayDump"].is_boolean()) cfg.debugGatewayDump = j["debugGatewayDump"].get<bool>();
         if (j.contains("autoPatchClientMetadata") && j["autoPatchClientMetadata"].is_boolean()) {
             cfg.autoPatchClientMetadata = j["autoPatchClientMetadata"].get<bool>();
+        }
+        if (j.contains("autoPatchGamescale") && j["autoPatchGamescale"].is_boolean()) {
+            cfg.autoPatchGamescale = j["autoPatchGamescale"].get<bool>();
         }
         if (j.contains("authCurrentVersion") && j["authCurrentVersion"].is_number_integer()) {
             cfg.authCurrentVersion = j["authCurrentVersion"].get<long long>();

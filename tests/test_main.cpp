@@ -23,6 +23,7 @@
 #include <openssl/pem.h>
 
 #include "client_patch.hpp"
+#include "gamescale_patch.hpp"
 #include "config.hpp"
 #include "crypto.hpp"
 #include "gateway.hpp"
@@ -977,6 +978,44 @@ void testClientPatch(const std::filesystem::path& unitDir) {
         restoreGatewayKey(data, backup);
         CHECK(data == original);
     }
+}
+
+void testGamescalePatch() {
+    // 构造一段含 base URL 字符串（null 结尾）的合成数据，验证补丁命中 + 还原。
+    const char* urls[] = {
+        "https://public.api.nexon.com/ias/live/public",
+        "https://public.api.nexon.com/ims",
+        "https://signin.nexon.com",
+        "https://public.api.nexon.com",
+    };
+    Bytes data;
+    // 前面塞点噪声
+    for (int i = 0; i < 137; ++i) data.push_back(static_cast<uint8_t>(i & 0xff));
+    for (const char* u : urls) {
+        for (const char* c = u; *c; ++c) data.push_back(static_cast<uint8_t>(*c));
+        data.push_back(0);
+    }
+    Bytes original = data;
+
+    auto targets = gamescalePatchTargets("127.0.0.1", 8080);
+    // 过滤出本用例用到的 needle，避免命中噪声之外的其它串（这里数据只含上述四条）。
+    std::vector<GamescalePatchTarget> subset;
+    for (const auto& t : targets) {
+        for (const char* u : urls) if (t.needle == u) { subset.push_back(t); break; }
+    }
+    auto entries = applyGamescalePatches(data, subset);
+    CHECK_EQ(entries.size(), (size_t)4);
+
+    // 打补丁后，原始串（含 null）不再存在。
+    Bytes probe = {'h','t','t','p','s',':','/','/','s','i','g','n','i','n','.','n','e','x','o','n','.','c','o','m',0};
+    bool stillThere = false;
+    for (size_t i = 0; i + probe.size() <= data.size(); ++i)
+        if (std::memcmp(data.data() + i, probe.data(), probe.size()) == 0) { stillThere = true; break; }
+    CHECK(!stillThere);
+
+    // 还原后逐字节相等。
+    restoreGamescalePatches(data, entries);
+    CHECK(data == original);
 }
 
 // ---------------------------------------------------------------------------
@@ -3528,6 +3567,7 @@ int main(int argc, char** argv) {
     run("util_and_protocol_tables", [&]() { testUtilAndProtocol(); });
     run("crypto_local", [&]() { testCryptoLocal(unitDir); });
     run("client_patch", [&]() { testClientPatch(unitDir); });
+    run("gamescale_patch", [&]() { testGamescalePatch(); });
 
     Config cfg;
     cfg.dataDir = runDir.generic_string();
