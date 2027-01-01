@@ -1,0 +1,351 @@
+#include "ias.hpp"
+
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include <cpp-httplib/httplib.h>
+
+#include "util.hpp"
+
+namespace millennium {
+
+namespace {
+
+constexpr const char* kLocalSessionType = "STEAM";
+constexpr const char* kLocalSessionUserId = "76561198260711461";
+constexpr const char* kUid = "1247143115";
+constexpr const char* kSteamGuid = "20790000041274554";
+constexpr const char* kGid = "2079";
+
+constexpr const char* kJsonType = "application/json; charset=utf-8";
+
+std::mutex g_sessionMutex;
+std::string g_webToken;
+std::string g_ticket;
+
+std::string hexGuid() {
+    std::string g = randomGuid();
+    std::string out;
+    out.reserve(32);
+    for (char c : g) {
+        if (c != '-') out.push_back(c);
+    }
+    return out;
+}
+
+void ensureSession() {
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    if (g_webToken.empty()) {
+        g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
+        g_ticket = "millennium-ticket:" + hexGuid();
+    }
+}
+
+std::string webToken() {
+    ensureSession();
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    return g_webToken;
+}
+
+std::string ticket() {
+    ensureSession();
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    return g_ticket;
+}
+
+std::string gameToken() {
+    ensureSession();
+    // 格式对齐官方：ias:gt:{毫秒时间戳}:{uid}@{标准GUID(带连字符)}@{平台}:ANA
+    long long ms = static_cast<long long>(unixNow()) * 1000LL;
+    return "ias:gt:" + std::to_string(ms) + ":" + kUid + "@" + randomGuid() + "@" + kLocalSessionType + ":ANA";
+}
+
+ojson arr() { return ojson::array(); }
+
+ojson baseFields() {
+    ojson j = ojson::object();
+    j["errorCode"] = "0";
+    j["error_code"] = "0";
+    j["errorText"] = "";
+    j["error_text"] = "";
+    j["errorDetail"] = "";
+    j["error_detail"] = "";
+    j["status"] = "success";
+    j["statusCode"] = 200;
+    j["status_code"] = 200;
+    j["responseHandleCode"] = 0;
+    j["response_handle_code"] = 0;
+    j["code"] = "0";
+    j["message"] = "";
+    return j;
+}
+
+ojson linkEntry(bool isPrimary) {
+    ojson link = ojson::object();
+    link["isPrimary"] = isPrimary;
+    link["platformType"] = kLocalSessionType;
+    link["platformUserId"] = kLocalSessionUserId;
+    link["guid"] = kSteamGuid;
+    link["platform_type"] = kLocalSessionType;
+    link["platform_user_id"] = kLocalSessionUserId;
+    link["is_primary"] = isPrimary;
+    link["primaryPlatformAt"] = "1752526340000";
+    link["primary_platform_at"] = "1752526340000";
+    ojson gameData = ojson::object();
+    gameData["guid"] = kSteamGuid;
+    gameData["name"] = "";
+    gameData["level"] = 0;
+    gameData["date_last_login"] = "2026-06-04T17:31:01Z";
+    gameData["dateLastLogin"] = "2026-06-04T17:31:01Z";
+    gameData["last_login_date"] = "2026-06-04T17:31:01Z";
+    gameData["lastLoginDate"] = "2026-06-04T17:31:01Z";
+    gameData["attribute"] = arr();
+    gameData["attributes"] = arr();
+    link["game_data"] = gameData;
+    link["gameData"] = gameData;
+    return link;
+}
+
+ojson loginLinkResponse() {
+    ojson j = baseFields();
+    j["web_token"] = webToken();
+    j["ticket"] = ticket();
+    j["uid"] = kUid;
+    j["local_session_user_id"] = kLocalSessionUserId;
+    j["local_session_type"] = kLocalSessionType;
+    j["linked_platform_user_id"] = kLocalSessionUserId;
+    ojson links = arr();
+    links.push_back(linkEntry(true));
+    j["links"] = links;
+    return j;
+}
+
+ojson primaryLinkResponse() {
+    ojson j = ojson::object();
+    j["code"] = 0;
+    j["statusCode"] = 200;
+    j["status_code"] = 200;
+    j["message"] = "";
+    j["name"] = "";
+    j["trace_id"] = "millennium-trace:" + hexGuid();
+    j["token"] = webToken();
+    j["token_type"] = "Bearer";
+    j["primary_platform_type"] = kLocalSessionType;
+    j["primary_platform_user_id"] = kLocalSessionUserId;
+    j["primary_platform_guid"] = kSteamGuid;
+    j["guid"] = kSteamGuid;
+    j["ticket"] = ticket();
+    j["web_token"] = webToken();
+    j["local_session_user_id"] = kLocalSessionUserId;
+    j["local_session_type"] = kLocalSessionType;
+    ojson links = arr();
+    links.push_back(linkEntry(true));
+    j["links"] = links;
+    return j;
+}
+
+ojson gameTokenResponse() {
+    ojson j = ojson::object();
+    j["errorCode"] = 0;
+    j["error_code"] = 0;
+    j["errorText"] = "";
+    j["error_text"] = "";
+    j["errorDetail"] = "";
+    j["error_detail"] = "";
+    j["status"] = "success";
+    j["statusCode"] = 200;
+    j["status_code"] = 200;
+    j["code"] = "0";
+    j["message"] = "";
+    j["uid"] = kUid;
+    j["gid"] = kGid;
+    j["guid"] = kSteamGuid;
+    std::string gt = gameToken();
+    j["game_token"] = gt;
+    j["gameToken"] = gt;
+    j["access_token"] = gt;
+    j["accessToken"] = gt;
+    j["access_token_type"] = "game_token";
+    j["accessTokenType"] = "game_token";
+    return j;
+}
+
+void sendJson(httplib::Response& res, const ojson& body) {
+    res.status = 200;
+    res.set_content(body.dump(), kJsonType);
+}
+
+using Handler = httplib::Server::Handler;
+
+void add(httplib::Server& srv, const std::vector<std::string>& patterns, const Handler& handler, bool get, bool post) {
+    for (const auto& p : patterns) {
+        if (get) srv.Get(p, handler);
+        if (post) srv.Post(p, handler);
+    }
+}
+
+const std::vector<std::string> envs = {"live", "pre", "alpha", "qa"};
+
+std::vector<std::string> issueGameTokenPatterns() {
+    std::vector<std::string> out;
+    for (int v = 1; v <= 3; ++v) out.push_back("/v" + std::to_string(v) + "/issue/game-token/by-ticket");
+    for (const auto& env : envs) {
+        for (int v = 1; v <= 3; ++v) {
+            out.push_back("/ias/" + env + "/public/v" + std::to_string(v) + "/issue/game-token/by-ticket");
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+void registerIasRoutes(httplib::Server& srv, const Config& config) {
+    (void)config;
+
+    Handler loginLink = [](const httplib::Request& req, httplib::Response& res) {
+        // 新登录重置 session：inface SDK 会持久化 web_token，若复用旧 session 的死 ticket
+        // 会让 primary-link auth 卡住（Shittim IasController 注释所述）。这里每次 login/link
+        // 都重新生成 web_token/ticket，保证客户端拿到的是新鲜会话。
+        {
+            std::lock_guard<std::mutex> lock(g_sessionMutex);
+            g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
+            g_ticket = "millennium-ticket:" + hexGuid();
+        }
+        std::cout << "[ias] login/link body=" << req.body.substr(0, 200) << std::endl;
+        sendJson(res, loginLinkResponse());
+    };
+    add(srv,
+        {"/v2/login/link", "/ias/login/link", "/ias/live/public/v2/login/link",
+         "/ias/pre/public/v2/login/link", "/ias/alpha/public/v2/login/link", "/ias/qa/public/v2/login/link"},
+        loginLink, false, true);
+
+    Handler issueTicket = [](const httplib::Request&, httplib::Response& res) { sendJson(res, loginLinkResponse()); };
+    add(srv,
+        {"/v3/issue/ticket/by-web-token", "/ias/live/public/v3/issue/ticket/by-web-token",
+         "/ias/pre/public/v3/issue/ticket/by-web-token", "/ias/alpha/public/v3/issue/ticket/by-web-token",
+         "/ias/qa/public/v3/issue/ticket/by-web-token"},
+        issueTicket, false, true);
+
+    Handler issueGameToken = [](const httplib::Request& req, httplib::Response& res) {
+        std::cout << "[ias] issue/game-token req headers: x-ias-ticket=" << req.get_header_value("x-ias-ticket")
+                  << " x-ias-web-token=" << req.get_header_value("x-ias-web-token")
+                  << " body=" << req.body.substr(0, 300) << std::endl;
+        sendJson(res, gameTokenResponse());
+    };
+    add(srv, issueGameTokenPatterns(), issueGameToken, true, true);
+
+    Handler primary = [](const httplib::Request&, httplib::Response& res) { sendJson(res, primaryLinkResponse()); };
+    std::vector<std::string> primaryPatterns = {"/v1/link/account/platform/primary"};
+    for (const auto& env : envs) {
+        primaryPatterns.push_back("/ias/" + env + "/public/v1/link/account/platform/primary");
+    }
+    primaryPatterns.push_back("/ims/public/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/public/v1/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/pre/public/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/pre/public/v1/v1/link/account/platform/primary");
+    // 国际版客户端（1.96）实际请求的路径：/ims/v1/link/account/platform/primary
+    primaryPatterns.push_back("/ims/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/qa/public/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/qa/public/v1/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/alpha/public/v1/link/account/platform/primary");
+    primaryPatterns.push_back("/ims/alpha/public/v1/v1/link/account/platform/primary");
+    add(srv, primaryPatterns, primary, true, true);
+
+    Handler verifyToken = [](const httplib::Request&, httplib::Response& res) {
+        ojson j = baseFields();
+        j["uid"] = kUid;
+        sendJson(res, j);
+    };
+    std::vector<std::string> verifyPatterns = {"/v1/verify/game-token"};
+    for (const auto& env : envs) verifyPatterns.push_back("/ias/" + env + "/public/v1/verify/game-token");
+    add(srv, verifyPatterns, verifyToken, true, true);
+
+    // Issue web ticket / link ticket: mint a fresh ticket-like string each call.
+    Handler webTicket = [](const httplib::Request&, httplib::Response& res) {
+        std::string wt = "millennium-web-ticket:" + hexGuid();
+        ojson j = baseFields();
+        j["web_ticket"] = wt;
+        j["webTicket"] = wt;
+        j["ticket"] = wt;
+        sendJson(res, j);
+    };
+    std::vector<std::string> webTicketPatterns;
+    for (int v = 1; v <= 3; ++v) webTicketPatterns.push_back("/v" + std::to_string(v) + "/issue/web-ticket/by-game-token");
+    for (const auto& env : envs) {
+        for (int v = 1; v <= 3; ++v) webTicketPatterns.push_back("/ias/" + env + "/public/v" + std::to_string(v) + "/issue/web-ticket/by-game-token");
+    }
+    add(srv, webTicketPatterns, webTicket, true, true);
+
+    Handler linkTicket = [](const httplib::Request&, httplib::Response& res) {
+        std::string t = "millennium-link-ticket:" + hexGuid();
+        ojson j = ojson::object();
+        j["status"] = "success";
+        j["statusCode"] = 200;
+        j["status_code"] = 200;
+        j["responseHandleCode"] = 0;
+        j["response_handle_code"] = 0;
+        j["code"] = "0";
+        j["message"] = "";
+        j["link_ticket"] = t;
+        j["linkTicket"] = t;
+        j["ticket"] = t;
+        sendJson(res, j);
+    };
+    std::vector<std::string> linkTicketPatterns = {"/v1/issue/link-ticket", "/v2/issue/link-ticket"};
+    for (const auto& env : envs) {
+        linkTicketPatterns.push_back("/ias/" + env + "/public/v1/issue/link-ticket");
+        linkTicketPatterns.push_back("/ias/" + env + "/public/v2/issue/link-ticket");
+    }
+    add(srv, linkTicketPatterns, linkTicket, true, true);
+
+    // user-meta and consent endpoints share an empty, successful shape.
+    Handler emptyMeta = [](const httplib::Request&, httplib::Response& res) {
+        ojson j = ojson::object();
+        j["status"] = "success";
+        j["statusCode"] = 200;
+        j["status_code"] = 200;
+        j["code"] = 0;
+        j["message"] = "";
+        j["is_valid"] = true;
+        j["isValid"] = true;
+        j["userMetaArray"] = arr();
+        j["user_meta_array"] = arr();
+        sendJson(res, j);
+    };
+    std::vector<std::string> userMetaPatterns = {
+        "/user-meta/game/user-info", "/user-meta/last-login", "/user-meta/last-login/account",
+        "/user-meta/last-login/guid", "/ias/live/public/user-meta/game/user-info",
+        "/ias/live/public/user-meta/last-login", "/ias/live/public/user-meta/last-login/account",
+        "/ias/live/public/user-meta/last-login/guid"};
+    add(srv, userMetaPatterns, emptyMeta, true, true);
+
+    Handler consent = [](const httplib::Request&, httplib::Response& res) {
+        std::string nowMs = std::to_string(unixNow() * 1000);
+        ojson j = ojson::object();
+        j["status"] = "success";
+        j["statusCode"] = 200;
+        j["status_code"] = 200;
+        j["code"] = 0;
+        j["message"] = "";
+        j["agreement_status"] = "AGREED";
+        j["agreementStatus"] = "AGREED";
+        j["agreed_at"] = nowMs;
+        j["agreedAt"] = nowMs;
+        sendJson(res, j);
+    };
+    std::vector<std::string> consentPatterns = {"/contents/consent-popup", "/ias/live/public/contents/consent-popup"};
+    add(srv, consentPatterns, consent, true, true);
+
+    // Catch-all for any remaining IAS/IMS path the client probes.
+    Handler catchAll = [](const httplib::Request&, httplib::Response& res) {
+        ojson j = baseFields();
+        sendJson(res, j);
+    };
+    srv.Get(R"(/ias/[^/]*/.*)", catchAll);
+    srv.Post(R"(/ias/[^/]*/.*)", catchAll);
+    srv.Get(R"(/ims/[^/]*/.*)", catchAll);
+    srv.Post(R"(/ims/[^/]*/.*)", catchAll);
+}
+
+} // namespace millennium

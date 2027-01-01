@@ -1,0 +1,19 @@
+{
+    "host": "127.0.0.1",
+    "port": 8080,
+    "dataDir": "data",
+    "adminKey": "",
+    "rsaBits": 2048,
+    "sqlCipherKey": "",
+    "sqlCipherLicense": "",
+    "toySharedAesKeyHex": "",
+    "gameVersion": "1.96.485453",
+    "authCurrentVersion": 446690,
+    "defaultConnectionGroup": "live",
+    "defaultConnectionMode": "no",
+    "connectionGroupsJson": "",
+    "threadPool": 8,
+    "logRequests": true,
+    "clientInstallDir": "",
+    "autoPatchClientMetadata": false
+}

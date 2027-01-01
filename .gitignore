@@ -1,0 +1,13 @@
+build/
+data/
+config.json
+*.log
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.pem
+*.o
+__pycache__/
+.vs/
+.vscode/
+.idea/
