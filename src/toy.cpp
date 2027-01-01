@@ -254,6 +254,33 @@ void registerToyRoutes(httplib::Server& srv, const Config& config) {
     prefix(srv, "getUserInfo.nx", npsnFamily);
     prefix(srv, "getTermsList.nx", npsnFamily);
     prefix(srv, "logoutSVC.nx", npsnFamily);
+
+    // gamescale 原生 SDK 被改写到 loopback 后，toy 调用直接 POST 裸 /toy（丢掉 /sdk/<action>.nx），
+    // 动作靠请求体区分。官方抓包证实 {appId,mk,uuid} 这个 body 即 signInWithTicket.nx。
+    auto toyBase = [&config](const httplib::Request& req, httplib::Response& res) {
+        const std::string& b = req.body;
+        std::cout << "[toy][base] bodyLen=" << req.body.size() << " body=" << b.substr(0, 400) << std::endl;
+        bool isEnter = b.find("\"uuid\"") == std::string::npos &&
+                       (b.find("enterToy") != std::string::npos);
+        ojson j = ojson::object();
+        j["errorCode"] = 0;
+        j["errorText"] = "Success";
+        j["errorDetail"] = "";
+        if (isEnter) {
+            j["result"] = enterToyResult(config);
+            sendJson(res, j, kHtmlType);
+            return;
+        }
+        // 默认按 signInWithTicket 处理（含 {appId,mk,uuid} 体）。
+        ojson result = signInResult();
+        j["result"] = result;
+        res.set_header("errorcode", "0");
+        res.set_header("access-control-allow-origin", "*");
+        sendJson(res, j, kHtmlType);
+    };
+    srv.Post("/toy", toyBase);
+    srv.Post("/toy/sdk", toyBase);
+    srv.Get("/toy", toyBase);
 }
 
 } // namespace millennium

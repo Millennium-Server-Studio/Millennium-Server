@@ -127,6 +127,63 @@ void registerSdkRoutes(httplib::Server& srv, const Config& config) {
         sendJson(res, j);
     });
 
+    // gamescale 平台配置：platform.gamescale.nexon.com/pcc/gid[/<gid>.json]。
+    // gamescale.core.dll 被改写到本机后，SDK 会直接请求 /pcc/gid（或带 .json 后缀）。
+    auto pccHandler = [](const httplib::Request& req, httplib::Response& res) {
+        std::string gid = "2079";
+        if (req.matches.size() > 1 && !req.matches[1].str().empty()) gid = req.matches[1].str();
+        ojson j = ojson::object();
+        j["toy_service_id"] = 2079;
+        j["arena_product_id"] = 59754;
+        j["game_client_id"] = nullptr;
+        j["portal_game_code"] = "1000158";
+        j["krpc_game_code"] = 74280;
+        j["jppc_game_code"] = nullptr;
+        j["na_service_id"] = 1050768977LL;
+        j["na_region_host"] = nullptr;
+        j["krpc_service_code"] = nullptr;
+        j["eve_gameinfo_id"] = nullptr;
+        j["twitch_game_id"] = "1571205119";
+        j["chzzk_game_id"] = "Blue_Archive";
+        j["project_id"] = "d8e6e343";
+        j["guss_service_code"] = nullptr;
+        j["guid"] = "guid";
+        j["world_id"] = nullptr;
+        j["gcid"] = nullptr;
+        j["krpc_member_access_code"] = "2000088010";
+        j["jppc_gm"] = nullptr;
+        j["google_oauth_billing_client_redirect_uri"] = nullptr;
+        j["krpc_product_type"] = nullptr;
+        j["jppc_product_type"] = nullptr;
+        j["coin_type"] = nullptr;
+        j["alltem_code"] = "bluearchive";
+        j["nisms_code"] = nullptr;
+        j["nxshop_code"] = nullptr;
+        j["google_oauth_billing_client_id"] = nullptr;
+        j["google_oauth_billing_client_secret"] = nullptr;
+        j["arena_service_code"] = nullptr;
+        j["str_env_type"] = "LIVE";
+        j["game_release_status"] = "released";
+        j["nemo_service_id"] = nullptr;
+        j["game_name_ko"] = "블루 아카이브";
+        j["game_name_en"] = "Blue Archive";
+        j["gid"] = gid;
+        ojson modified = ojson::object();
+        modified["modify_date"] = "2026-02-26T10:07:48.478Z";
+        modified["admin_no"] = 333;
+        j["last_modified"] = modified;
+        ojson created = ojson::object();
+        created["create_date"] = "2021-10-28T07:35:22.366Z";
+        created["admin_no"] = 2;
+        j["created"] = created;
+        j["krpc_alltem_code"] = "bluearchive";
+        sendJson(res, j);
+    };
+    // 覆盖 SDK 可能的几种拼法：/pcc/gid、/pcc/gid/2079、/pcc/gid/2079.json。
+    srv.Get("/pcc/gid", pccHandler);
+    srv.Get(R"(/pcc/gid/([^/.]+))", pccHandler);
+    srv.Get(R"(/pcc/gid/([^/.]+)\.json)", pccHandler);
+
     // store.steampowered.com/api/appdetails?appids=<id> — the client reads is_free
     // and the release date to decide the shop currency.
     srv.Get("/api/appdetails", [](const httplib::Request& req, httplib::Response& res) {

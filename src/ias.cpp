@@ -158,17 +158,12 @@ ojson linkEntry(bool isPrimary) {
 }
 
 ojson loginLinkResponse() {
-    ojson j = baseFields();
+    // 官方 /v2/login/link 响应是极简三字段，gamescale 原生 SDK 严格解析，多余字段会导致
+    // 它判定 "web_token field is missing"（81010001 IAS_DATA_MISMATCH_WEBTOKEN）。
+    ojson j = ojson::object();
     j["web_token"] = webToken();
-    j["ticket"] = ticket();
-    j["uid"] = kUid;
-    j["local_session_user_id"] = kLocalSessionUserId;
-    // 官方 login/link 返回 local_session_type="arena"（不是 STEAM），客户端据此分支。
     j["local_session_type"] = "arena";
-    j["linked_platform_user_id"] = kLocalSessionUserId;
-    ojson links = arr();
-    links.push_back(linkEntry(true));
-    j["links"] = links;
+    j["local_session_user_id"] = kLocalSessionUserId;
     return j;
 }
 
@@ -336,6 +331,14 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
     primaryPatterns.push_back("/ims/alpha/public/v1/v1/link/account/platform/primary");
     add(srv, primaryPatterns, primary, true, true);
 
+    // gamescale 原生 SDK 走 loopback 后，get_primary_link 直接 GET 裸 base（如 /ims）。
+    // 把这些裸 ims/ias base 路径的 GET 也交给 primary 处理。
+    std::vector<std::string> imsBaseGetPaths = {
+        "/ims", "/ims/v1", "/ims/v1/link", "/ims/v1/link/account",
+        "/ims/v1/link/account/platform", "/ims/live", "/ims/live/public",
+        "/ias", "/ias/live", "/ias/live/public"};
+    for (const auto& p : imsBaseGetPaths) srv.Get(p, primary);
+
     Handler verifyToken = [](const httplib::Request&, httplib::Response& res) {
         ojson j = baseFields();
         j["uid"] = kUid;
@@ -421,9 +424,55 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
     std::vector<std::string> consentPatterns = {"/contents/consent-popup", "/ias/live/public/contents/consent-popup"};
     add(srv, consentPatterns, consent, true, true);
 
+    // gamescale 原生 SDK 被改写到 loopback 后，会把 IAS 各动作直接 POST 到裸 base
+    // （如 /ias/live/public），不再带 /v2/login/link 等子路径，动作靠请求体字段区分：
+    //   link_platform_token/type -> login/link；web_token -> issue/ticket；ticket -> game-token。
+    Handler iasBaseDispatch = [](const httplib::Request& req, httplib::Response& res) {
+        const std::string& b = req.body;
+        bool hasLink = b.find("link_platform_token") != std::string::npos ||
+                       b.find("link_platform_type") != std::string::npos;
+        std::string wtHdr = req.get_header_value("x-ias-web-token");
+        bool hasWebToken = !wtHdr.empty() || b.find("web_token") != std::string::npos ||
+                           b.find("webToken") != std::string::npos;
+        bool hasTicket = b.find("ticket") != std::string::npos ||
+                         !req.get_header_value("x-ias-ticket").empty();
+        std::cout << "[ias][base] " << req.path << " link=" << hasLink
+                  << " wt=" << hasWebToken << " ticket=" << hasTicket << std::endl;
+        if (hasLink) {
+            std::string incoming = clientWebToken(req);
+            if (!incoming.empty()) adoptClientWebToken(incoming); else resetSession();
+            sendJson(res, loginLinkResponse());
+            return;
+        }
+        if (hasTicket && !hasWebToken) {
+            sendJson(res, gameTokenResponse());
+            return;
+        }
+        if (hasWebToken) {
+            std::string incoming = clientWebToken(req);
+            if (!incoming.empty()) adoptClientWebToken(incoming);
+            ojson j = ojson::object();
+            j["ticket"] = ticket();
+            sendJson(res, j);
+            return;
+        }
+        sendJson(res, baseFields());
+    };
+    std::vector<std::string> iasBasePaths = {
+        "/ias", "/ias/live", "/ias/live/public", "/ias/pre/public", "/ias/alpha/public", "/ias/qa/public",
+        "/ims", "/ims/v1", "/ims/v1/link", "/ims/v1/link/account",
+        "/ims/v1/link/account/platform", "/ims/v1/link/account/platform/primary"};
+    for (const auto& p : iasBasePaths) srv.Post(p, iasBaseDispatch);
+
     // Catch-all for any remaining IAS/IMS path the client probes.
     Handler catchAll = [](const httplib::Request& req, httplib::Response& res) {
-        std::cout << "[ias][catchall] " << req.method << " " << req.path << std::endl;
+        std::string body = req.body.substr(0, 600);
+        std::cout << "[ias][catchall] " << req.method << " " << req.path
+                  << " bodyLen=" << req.body.size() << " body=" << body << std::endl;
+        std::string wt = req.get_header_value("x-ias-web-token");
+        std::string auth = req.get_header_value("authorization");
+        std::cout << "[ias][catchall] hdr wt=" << (wt.empty() ? "-" : wt.substr(0, 40))
+                  << " auth=" << (auth.empty() ? "-" : auth.substr(0, 40)) << std::endl;
         ojson j = baseFields();
         sendJson(res, j);
     };

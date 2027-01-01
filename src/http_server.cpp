@@ -363,7 +363,10 @@ void App::registerRoutes() {
             if (respLog) respLog.write(out.data(), static_cast<std::streamsize>(out.size()));
         }
         res.status = 200;
-        res.set_content(out, kJsonContentType);
+        // 官方网关响应体是 GZIP 压缩的 JSON（游戏代码对 /api/gateway 响应强制 gunzip）。
+        // 返回未压缩 JSON 会让客户端解压缩失败、反复重发 Queuing_GetAuthTicket 并最终报 5001。
+        Bytes gz = gzipCompress(Bytes(out.begin(), out.end()));
+        res.set_content(std::string(gz.begin(), gz.end()), kJsonContentType);
     });
 
     auto serverConfig = [this](const httplib::Request& req, httplib::Response& res) {

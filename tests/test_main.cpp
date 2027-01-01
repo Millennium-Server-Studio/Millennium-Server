@@ -222,6 +222,12 @@ std::string postMx(httplib::Client& http, const Bytes& mx, int& status) {
         return "";
     }
     status = res->status;
+    // /api/gateway 响应体是 GZIP 压缩（对齐官方），先解压再交给后续解析。
+    Bytes raw(res->body.begin(), res->body.end());
+    if (raw.size() >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
+        auto gun = gzipDecompress(raw);
+        if (gun) return std::string(gun->begin(), gun->end());
+    }
     return res->body;
 }
 
@@ -1270,24 +1276,17 @@ void testIasEndpoints(httplib::Client& http) {
         return json::parse(r->body, nullptr, false);
     };
 
-    // login/link mints and remembers a web token + ticket.
+    // login/link mints a web token. 官方响应是极简三字段，gamescale 严格解析。
     {
         json j = postIas("/v2/login/link");
         CHECK(j.is_object());
         if (j.is_object()) {
-            EXPECT_STR(j, "status", "success");
-            EXPECT_STR(j, "uid", "1538019770");
             EXPECT_STR(j, "local_session_type", "arena");
             EXPECT_STR(j, "local_session_user_id", "76561198676230977");
             CHECK(j.contains("web_token") && j["web_token"].is_string() && !j["web_token"].get<std::string>().empty());
-            CHECK(j.contains("ticket") && j["ticket"].is_string() && !j["ticket"].get<std::string>().empty());
-            CHECK(j.contains("links") && j["links"].is_array() && j["links"].size() == 1);
-            if (j.contains("links") && j["links"].is_array() && j["links"].size() == 1) {
-                const json& link = j["links"][0];
-                EXPECT_STR(link, "guid", "20790000042575535");
-                CHECK(link.contains("isPrimary") && link["isPrimary"].is_boolean() && link["isPrimary"].get<bool>());
-                CHECK(link.contains("game_data") && link["game_data"].is_object());
-            }
+            // 官方 login/link 不含这些多余字段（极简体）。
+            CHECK(!j.contains("links"));
+            CHECK(!j.contains("ticket"));
         }
     }
 
@@ -1413,10 +1412,12 @@ void testLoginChain(httplib::Client& http, App& app) {
 
     // 4. IAS link -> ticket -> game token.
     json link = post("/v2/login/link");
-    CHECK(link.is_object() && link.value("status", "") == "success");
+    CHECK(link.is_object() && link.contains("web_token"));
     std::string webToken = link.value("web_token", "");
-    std::string ticket = link.value("ticket", "");
     CHECK(!webToken.empty());
+    // ticket 由 issue/ticket(by-web-token) 返回（官方极简 {ticket}）。
+    json tk = post("/v3/issue/ticket/by-web-token");
+    std::string ticket = tk.value("ticket", "");
     CHECK(!ticket.empty());
     json gt = post("/v1/issue/game-token/by-ticket");
     CHECK(gt.is_object() && gt.value("game_token", "") != "");
