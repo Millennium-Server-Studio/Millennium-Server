@@ -1,4 +1,8 @@
-# Millennium Server
+<p align="center">
+  <img src="assets/logo.png" alt="Millennium Server" width="220">
+</p>
+
+<h1 align="center">Millennium Server</h1>
 
 《蔚蓝档案》(Blue Archive) Steam 版的原创开源私服，使用 C++20 编写。仅参考官方客户端的公开协议行为，从头实现；不包含任何游戏客户端、游戏资源或 FlatData 数据表，也不引用任何其他私服的源码。
 
