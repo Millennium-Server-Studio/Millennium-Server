@@ -158,6 +158,35 @@ def load(loader):
     ]
 
 
+# 仅这些主机的「出网连接」经 Clash（本机 mitmdump 进程直连不了国际服）。
+CLASH_HOSTS = (
+    "x-init.ngs.nexon.com",
+    "x-phaethon.ngs.nexon.com",
+    "x-csauth.ngs.nexon.com",
+)
+CLASH_PROXY = os.environ.get("MILLENNIUM_CLASH_PROXY", "127.0.0.1:7897")
+
+
+def server_connect(data):
+    # 按连接粒度把 NGS 出网改走 Clash，其余保持直连（避免全局 upstream
+    # 把重写到本机 8080 的请求也塞给代理导致疯狂重试）。
+    # data: mitmproxy ServerConnectionHookData(.server/.client)，连接建立前触发。
+    try:
+        host = ""
+        try:
+            host = (data.client.sni or "").lower()
+        except AttributeError:
+            pass
+        if not host and data.server.address:
+            host = (data.server.address[0] or "").lower()
+    except (AttributeError, TypeError, IndexError):
+        host = ""
+    if any(host == h or host.endswith("." + h) for h in CLASH_HOSTS):
+        ip, _, port = CLASH_PROXY.partition(":")
+        data.server.via = ("http", (ip, int(port or 7897)))
+        _flog(f"  -> NGS VIA CLASH (connect) {host} via {CLASH_PROXY}")
+
+
 def request(flow: http.HTTPFlow) -> None:
     _flog(f"{flow.request.method} {flow.request.scheme}://"
           f"{flow.request.pretty_host}:{flow.request.port}{flow.request.path}")
@@ -177,12 +206,22 @@ def request(flow: http.HTTPFlow) -> None:
         flow.response = http.Response.make(200, _pcc_json(), {"Content-Type": "application/json"})
         return
 
-    # 2b. NGS 初始化：x-init.ngs.nexon.com/v1 用本地 stub 响应（绕过 NGS 校验），
-    #     连官方会因校验失败报 5001。响应体来自 ngs_x_init_response.bin。
-    if host == "x-init.ngs.nexon.com" and p == "/v1":
-        _flog(f"  -> NGS X-INIT STUB host={host!r} path={p!r}")
-        flow.response = http.Response.make(200, _ngs_x_init(),
-                                           {"Content-Type": "application/json", "CE": "G"})
+    # 2b. NGS 域（x-init / x-phaethon / x-csauth）：透传给官方服务器（经 Clash 出网，
+    #     由 server_connect 钩子按连接粒度设置 via）。NGS 初始化载荷与请求 nonce 绑定，
+    #     旧抓包重放会导致进游戏时「驗證無效(5001)」。
+    NGS_HOSTS = ("x-init.ngs.nexon.com", "x-phaethon.ngs.nexon.com", "x-csauth.ngs.nexon.com")
+    if any(host == h or host.endswith("." + h) for h in NGS_HOSTS):
+        _flog(f"  -> NGS PASSTHROUGH host={host!r} path={p!r}")
+        return
+
+    # 2c. toy 遥测：空 200 吞掉，但记录请求体——SDK 的每一步结果（含错误码）都上报到这里。
+    if host == "toy.log.nexon.io":
+        try:
+            body = flow.request.get_text() or ""
+        except Exception:  # noqa: BLE001
+            body = "<unreadable>"
+        _flog(f"  -> TOYLOG STUB body: {body[:1500]}")
+        flow.response = http.Response.make(200, b"", {"Content-Type": "text/plain"})
         return
 
     # 3. server_config：CloudFront 同一个 host 也承载资源 bundle 下载，所以只重写

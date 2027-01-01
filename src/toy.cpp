@@ -16,7 +16,8 @@ constexpr const char* kJsonType = "application/json; charset=utf-8";
 
 // The account GUID the toy SDK derives its NPSN AES key from. It is the value we
 // hand back in signInWithTicket.result.guid, so the two must stay in lockstep.
-constexpr int64_t kDefaultGuid = 20790000041274554LL;
+// 对齐官方抓包：本机 Steam 账号的 npSN/guid = 20790000042575535。
+constexpr int64_t kDefaultGuid = 20790000042575535LL;
 
 std::string localBase(const Config& config) {
     return "http://" + config.host + ":" + std::to_string(config.port);
@@ -149,7 +150,8 @@ ojson enterToyResult(const Config& config) {
 
 ojson signInResult() {
     ojson result = ojson::object();
-    result["npSN"] = "76561198260711461";
+    // 官方抓包：npSN 与 guid 一致，都是本机 Steam 账号的 Nexon Play ID。
+    result["npSN"] = std::to_string(kDefaultGuid);
     result["guid"] = std::to_string(kDefaultGuid);
     result["umKey"] = "109:1120300221";
     result["npaCode"] = "0E032VW034F";

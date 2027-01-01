@@ -13,9 +13,9 @@ namespace millennium {
 namespace {
 
 constexpr const char* kLocalSessionType = "STEAM";
-constexpr const char* kLocalSessionUserId = "76561198260711461";
-constexpr const char* kUid = "1247143115";
-constexpr const char* kSteamGuid = "20790000041274554";
+constexpr const char* kLocalSessionUserId = "76561198676230977";
+constexpr const char* kUid = "1538019770";
+constexpr const char* kSteamGuid = "20790000042575535";
 constexpr const char* kGid = "2079";
 
 constexpr const char* kJsonType = "application/json; charset=utf-8";
@@ -23,6 +23,13 @@ constexpr const char* kJsonType = "application/json; charset=utf-8";
 std::mutex g_sessionMutex;
 std::string g_webToken;
 std::string g_ticket;
+
+// 官方会话令牌格式：ias:{wt|t|gt}:{毫秒}:{uid}@{标准GUID}@STEAM:ANA
+std::string makeIasToken(const char* kind, const std::string& uid) {
+    long long ms = static_cast<long long>(unixNow()) * 1000LL;
+    return std::string("ias:") + kind + ":" + std::to_string(ms) + ":" + uid +
+           "@" + randomGuid() + "@" + kLocalSessionType + ":ANA";
+}
 
 std::string hexGuid() {
     std::string g = randomGuid();
@@ -37,16 +44,16 @@ std::string hexGuid() {
 void ensureSession() {
     std::lock_guard<std::mutex> lock(g_sessionMutex);
     if (g_webToken.empty()) {
-        g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
-        g_ticket = "millennium-ticket:" + hexGuid();
+        g_webToken = makeIasToken("wt", "755536787");
+        g_ticket = makeIasToken("t", kUid);
     }
 }
 
 // 生成一套全新的会话（web_token + 对应 ticket）。
 void resetSession() {
     std::lock_guard<std::mutex> lock(g_sessionMutex);
-    g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
-    g_ticket = "millennium-ticket:" + hexGuid();
+    g_webToken = makeIasToken("wt", "755536787");
+    g_ticket = makeIasToken("t", kUid);
 }
 
 // 若客户端带来了 web_token（header/query/body 任一），沿用它作为当前会话，
@@ -56,7 +63,7 @@ void adoptClientWebToken(const std::string& token) {
     std::lock_guard<std::mutex> lock(g_sessionMutex);
     if (g_webToken == token) return;
     g_webToken = token;
-    g_ticket = "millennium-ticket:" + hexGuid();
+    g_ticket = makeIasToken("t", kUid);
 }
 
 std::string webToken() {
@@ -97,8 +104,7 @@ std::string clientWebToken(const httplib::Request& req) {
 std::string gameToken() {
     ensureSession();
     // 格式对齐官方：ias:gt:{毫秒时间戳}:{uid}@{标准GUID(带连字符)}@{平台}:ANA
-    long long ms = static_cast<long long>(unixNow()) * 1000LL;
-    return "ias:gt:" + std::to_string(ms) + ":" + kUid + "@" + randomGuid() + "@" + kLocalSessionType + ":ANA";
+    return makeIasToken("gt", kUid);
 }
 
 ojson arr() { return ojson::array(); }
@@ -132,8 +138,10 @@ ojson linkEntry(bool isPrimary) {
     link["platform_type"] = kLocalSessionType;
     link["platform_user_id"] = kLocalSessionUserId;
     link["is_primary"] = isPrimary;
-    link["primaryPlatformAt"] = "1752526340000";
-    link["primary_platform_at"] = "1752526340000";
+    // 官方 primary_platform_at 是毫秒数字，不是字符串。
+    long long ppa = 1790483648000LL;
+    link["primaryPlatformAt"] = ppa;
+    link["primary_platform_at"] = ppa;
     ojson gameData = ojson::object();
     gameData["guid"] = kSteamGuid;
     gameData["name"] = "";
@@ -155,7 +163,8 @@ ojson loginLinkResponse() {
     j["ticket"] = ticket();
     j["uid"] = kUid;
     j["local_session_user_id"] = kLocalSessionUserId;
-    j["local_session_type"] = kLocalSessionType;
+    // 官方 login/link 返回 local_session_type="arena"（不是 STEAM），客户端据此分支。
+    j["local_session_type"] = "arena";
     j["linked_platform_user_id"] = kLocalSessionUserId;
     ojson links = arr();
     links.push_back(linkEntry(true));
@@ -267,10 +276,11 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
         std::string incoming = clientWebToken(req);
         if (!incoming.empty()) {
             adoptClientWebToken(incoming);
+            std::cout << "[ias] login/link web_token=present adopted" << std::endl;
         } else {
             resetSession();
+            std::cout << "[ias] login/link web_token=absent reset" << std::endl;
         }
-        std::cout << "[ias] login/link" << std::endl;
         sendJson(res, loginLinkResponse());
     };
     add(srv,
@@ -281,7 +291,10 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
     Handler issueTicket = [](const httplib::Request& req, httplib::Response& res) {
         std::string incoming = clientWebToken(req);
         if (!incoming.empty()) adoptClientWebToken(incoming);
-        sendJson(res, loginLinkResponse());
+        // 官方 /v3/issue/ticket/by-web-token 响应是极简 {ticket}，gamescale 严格解析。
+        ojson j = ojson::object();
+        j["ticket"] = ticket();
+        sendJson(res, j);
     };
     add(srv,
         {"/v3/issue/ticket/by-web-token", "/ias/live/public/v3/issue/ticket/by-web-token",
@@ -289,7 +302,12 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
          "/ias/qa/public/v3/issue/ticket/by-web-token"},
         issueTicket, true, true);
 
-    Handler issueGameToken = [](const httplib::Request&, httplib::Response& res) {
+    Handler issueGameToken = [](const httplib::Request& req, httplib::Response& res) {
+        // 诊断：客户端带回来的 ticket 是否与当前会话一致（只比较，不打印值）。
+        std::string t = req.get_header_value("x-ias-ticket");
+        std::string cur = ticket();
+        std::cout << "[ias] issue/game-token ticket=" << (t.empty() ? "absent" : (t == cur ? "match" : "MISMATCH"))
+                  << std::endl;
         sendJson(res, gameTokenResponse());
     };
     add(srv, issueGameTokenPatterns(), issueGameToken, true, true);
@@ -298,6 +316,8 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
         // FetchPrimaryLink（POST，带 gid、无会话字段）必须返回 isPrimary=false，让客户端走
         // SetPrimaryLink 分支；其余（get_primary_link / UpdatePrimaryLink）保持 true。
         bool fetch = isFetchPrimaryLinkPayload(req.body);
+        std::cout << "[ias] primary isFetchPrimaryLink=" << (fetch ? "true" : "false")
+                  << " bodyLen=" << req.body.size() << std::endl;
         sendJson(res, primaryLinkResponse(!fetch));
     };
     std::vector<std::string> primaryPatterns = {"/v1/link/account/platform/primary"};
@@ -402,7 +422,8 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
     add(srv, consentPatterns, consent, true, true);
 
     // Catch-all for any remaining IAS/IMS path the client probes.
-    Handler catchAll = [](const httplib::Request&, httplib::Response& res) {
+    Handler catchAll = [](const httplib::Request& req, httplib::Response& res) {
+        std::cout << "[ias][catchall] " << req.method << " " << req.path << std::endl;
         ojson j = baseFields();
         sendJson(res, j);
     };

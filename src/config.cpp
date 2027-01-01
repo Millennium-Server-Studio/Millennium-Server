@@ -111,6 +111,9 @@ Config Config::load(const std::string& path) {
         getString("aesSessionsPath", cfg.aesSessionsPath);
         getInt("threadPool", cfg.threadPool);
         getString("clientInstallDir", cfg.clientInstallDir);
+        getString("steamId64", cfg.steamId64);
+        getString("npSn", cfg.npSn);
+        getString("accountUid", cfg.accountUid);
         if (j.contains("logRequests") && j["logRequests"].is_boolean()) cfg.logRequests = j["logRequests"].get<bool>();
         if (j.contains("debugGatewayDump") && j["debugGatewayDump"].is_boolean()) cfg.debugGatewayDump = j["debugGatewayDump"].get<bool>();
         if (j.contains("autoPatchClientMetadata") && j["autoPatchClientMetadata"].is_boolean()) {
