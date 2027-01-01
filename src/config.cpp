@@ -112,6 +112,7 @@ Config Config::load(const std::string& path) {
         getInt("threadPool", cfg.threadPool);
         getString("clientInstallDir", cfg.clientInstallDir);
         if (j.contains("logRequests") && j["logRequests"].is_boolean()) cfg.logRequests = j["logRequests"].get<bool>();
+        if (j.contains("debugGatewayDump") && j["debugGatewayDump"].is_boolean()) cfg.debugGatewayDump = j["debugGatewayDump"].get<bool>();
         if (j.contains("autoPatchClientMetadata") && j["autoPatchClientMetadata"].is_boolean()) {
             cfg.autoPatchClientMetadata = j["autoPatchClientMetadata"].get<bool>();
         }

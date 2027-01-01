@@ -1,5 +1,6 @@
 #include "client_patch.hpp"
 
+#include <cstring>
 #include <fstream>
 
 #include <nlohmann/json.hpp>
@@ -123,7 +124,33 @@ bool applyGatewayKeyFile(const std::string& metadataPath, const std::string& our
     Bytes data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
 
+    // 先定位官方三段 key；若找不到，检查是否已经是我们的 key（幂等），否则拒绝写入，
+    // 避免把匹配不到任何 needle 的 metadata 原样写出去并谎报成功。
+    auto locations = locateOfficialGatewayKey(data);
     std::array<GatewayKeyChunk, 3> backup{};
+    if (!locations) {
+        bool alreadyOurs = true;
+        for (size_t i = 0; i < 3; ++i) {
+            const std::string& rep = (*chunks)[i];
+            bool found = false;
+            for (size_t off = 0; off + rep.size() <= data.size(); ++off) {
+                if (std::memcmp(data.data() + off, rep.data(), rep.size()) == 0) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                alreadyOurs = false;
+                break;
+            }
+        }
+        if (alreadyOurs) {
+            err = "客户端元数据已包含我们的网关公钥（无需重复修补）";
+            return false;
+        }
+        err = "在客户端元数据中找不到官方网关公钥的三段特征，客户端版本可能已变化，拒绝修改以避免损坏";
+        return false;
+    }
     patchGatewayKey(data, *chunks, backup);
 
     nlohmann::json state = nlohmann::json::object();
@@ -186,6 +213,12 @@ bool restoreGatewayKeyFile(const std::string& statePath, std::string& err) {
         auto orig = base64Decode(e.value("original", ""));
         if (orig) backup[i].original = *orig;
         ++i;
+    }
+    for (size_t k = 0; k < 3; ++k) {
+        if (backup[k].original.empty()) {
+            err = "补丁状态文件中的备份数据不完整，无法还原";
+            return false;
+        }
     }
     restoreGatewayKey(data, backup);
 

@@ -42,6 +42,23 @@ void ensureSession() {
     }
 }
 
+// 生成一套全新的会话（web_token + 对应 ticket）。
+void resetSession() {
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
+    g_ticket = "millennium-ticket:" + hexGuid();
+}
+
+// 若客户端带来了 web_token（header/query/body 任一），沿用它作为当前会话，
+// 避免客户端本地缓存的旧 token 与服务端不一致导致 5001 循环。
+void adoptClientWebToken(const std::string& token) {
+    if (token.empty()) return;
+    std::lock_guard<std::mutex> lock(g_sessionMutex);
+    if (g_webToken == token) return;
+    g_webToken = token;
+    g_ticket = "millennium-ticket:" + hexGuid();
+}
+
 std::string webToken() {
     ensureSession();
     std::lock_guard<std::mutex> lock(g_sessionMutex);
@@ -52,6 +69,29 @@ std::string ticket() {
     ensureSession();
     std::lock_guard<std::mutex> lock(g_sessionMutex);
     return g_ticket;
+}
+
+// 从请求里取客户端带来的 web_token（header / query / body 任一），没有则返回空串。
+std::string clientWebToken(const httplib::Request& req) {
+    std::string t = req.get_header_value("x-ias-web-token");
+    if (!t.empty()) return t;
+    t = req.get_param_value("web_token");
+    if (!t.empty()) return t;
+    t = req.get_param_value("webToken");
+    if (!t.empty()) return t;
+    try {
+        json body = json::parse(req.body);
+        if (body.is_object()) {
+            for (const char* k : {"web_token", "webToken", "InWebToken"}) {
+                if (body.contains(k) && body[k].is_string()) {
+                    std::string v = body[k].get<std::string>();
+                    if (!v.empty()) return v;
+                }
+            }
+        }
+    } catch (...) {
+    }
+    return "";
 }
 
 std::string gameToken() {
@@ -65,8 +105,10 @@ ojson arr() { return ojson::array(); }
 
 ojson baseFields() {
     ojson j = ojson::object();
-    j["errorCode"] = "0";
-    j["error_code"] = "0";
+    // error_code / errorCode 用数字 0：客户端 SDK 对 error_code 做严格 === 0 判断，
+    // 若返回字符串 "0" 会被判为失败（catch-all 也会走到这里）。
+    j["errorCode"] = 0;
+    j["error_code"] = 0;
     j["errorText"] = "";
     j["error_text"] = "";
     j["errorDetail"] = "";
@@ -121,7 +163,7 @@ ojson loginLinkResponse() {
     return j;
 }
 
-ojson primaryLinkResponse() {
+ojson primaryLinkResponse(bool isPrimary = true) {
     ojson j = ojson::object();
     j["code"] = 0;
     j["statusCode"] = 200;
@@ -140,9 +182,25 @@ ojson primaryLinkResponse() {
     j["local_session_user_id"] = kLocalSessionUserId;
     j["local_session_type"] = kLocalSessionType;
     ojson links = arr();
-    links.push_back(linkEntry(true));
+    links.push_back(linkEntry(isPrimary));
     j["links"] = links;
     return j;
+}
+
+// 判断 primary/link 的请求是否属于 FetchPrimaryLink 负载：
+// 含 gid 且不含 web_token / link_platform_token / link_platform_type 等会话字段。
+bool isFetchPrimaryLinkPayload(const std::string& body) {
+    try {
+        json b = json::parse(body);
+        if (!b.is_object()) return false;
+        if (!b.contains("gid")) return false;
+        for (const char* k : {"web_token", "webToken", "InWebToken", "link_platform_token", "link_platform_type"}) {
+            if (b.contains(k)) return false;
+        }
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 ojson gameTokenResponse() {
@@ -204,15 +262,15 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
     (void)config;
 
     Handler loginLink = [](const httplib::Request& req, httplib::Response& res) {
-        // 新登录重置 session：inface SDK 会持久化 web_token，若复用旧 session 的死 ticket
-        // 会让 primary-link auth 卡住（Shittim IasController 注释所述）。这里每次 login/link
-        // 都重新生成 web_token/ticket，保证客户端拿到的是新鲜会话。
-        {
-            std::lock_guard<std::mutex> lock(g_sessionMutex);
-            g_webToken = "st_" + hexGuid() + hexGuid() + hexGuid();
-            g_ticket = "millennium-ticket:" + hexGuid();
+        // 若客户端持久化了 web_token 并带回来，沿用它（不重铸），避免本地 token 与服务端
+        // 不一致导致的 5001 循环；没带才新建。ticket 始终重新生成保持新鲜。
+        std::string incoming = clientWebToken(req);
+        if (!incoming.empty()) {
+            adoptClientWebToken(incoming);
+        } else {
+            resetSession();
         }
-        std::cout << "[ias] login/link body=" << req.body.substr(0, 200) << std::endl;
+        std::cout << "[ias] login/link" << std::endl;
         sendJson(res, loginLinkResponse());
     };
     add(srv,
@@ -220,22 +278,28 @@ void registerIasRoutes(httplib::Server& srv, const Config& config) {
          "/ias/pre/public/v2/login/link", "/ias/alpha/public/v2/login/link", "/ias/qa/public/v2/login/link"},
         loginLink, false, true);
 
-    Handler issueTicket = [](const httplib::Request&, httplib::Response& res) { sendJson(res, loginLinkResponse()); };
+    Handler issueTicket = [](const httplib::Request& req, httplib::Response& res) {
+        std::string incoming = clientWebToken(req);
+        if (!incoming.empty()) adoptClientWebToken(incoming);
+        sendJson(res, loginLinkResponse());
+    };
     add(srv,
         {"/v3/issue/ticket/by-web-token", "/ias/live/public/v3/issue/ticket/by-web-token",
          "/ias/pre/public/v3/issue/ticket/by-web-token", "/ias/alpha/public/v3/issue/ticket/by-web-token",
          "/ias/qa/public/v3/issue/ticket/by-web-token"},
-        issueTicket, false, true);
+        issueTicket, true, true);
 
-    Handler issueGameToken = [](const httplib::Request& req, httplib::Response& res) {
-        std::cout << "[ias] issue/game-token req headers: x-ias-ticket=" << req.get_header_value("x-ias-ticket")
-                  << " x-ias-web-token=" << req.get_header_value("x-ias-web-token")
-                  << " body=" << req.body.substr(0, 300) << std::endl;
+    Handler issueGameToken = [](const httplib::Request&, httplib::Response& res) {
         sendJson(res, gameTokenResponse());
     };
     add(srv, issueGameTokenPatterns(), issueGameToken, true, true);
 
-    Handler primary = [](const httplib::Request&, httplib::Response& res) { sendJson(res, primaryLinkResponse()); };
+    Handler primary = [](const httplib::Request& req, httplib::Response& res) {
+        // FetchPrimaryLink（POST，带 gid、无会话字段）必须返回 isPrimary=false，让客户端走
+        // SetPrimaryLink 分支；其余（get_primary_link / UpdatePrimaryLink）保持 true。
+        bool fetch = isFetchPrimaryLinkPayload(req.body);
+        sendJson(res, primaryLinkResponse(!fetch));
+    };
     std::vector<std::string> primaryPatterns = {"/v1/link/account/platform/primary"};
     for (const auto& env : envs) {
         primaryPatterns.push_back("/ias/" + env + "/public/v1/link/account/platform/primary");

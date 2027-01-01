@@ -319,9 +319,9 @@ void App::registerRoutes() {
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         if (config_.logRequests) {
             std::cout << "[gateway] mx=" << mx.size() << "B -> " << out.size() << "B (" << ms << "ms)" << std::endl;
-            std::string preview = out.size() > 300 ? out.substr(0, 300) : out;
-            std::cout << "[gateway] resp: " << preview << std::endl;
-            // Append every gateway exchange to a persistent log for offline analysis.
+        }
+        if (config_.debugGatewayDump) {
+            // 仅在显式开启调试开关时，把网关请求/响应写入数据目录，便于离线分析。
             std::ofstream gl(config_.dataDir + "/gateway_log.txt", std::ios::binary | std::ios::app);
             if (gl) {
                 gl << "=== " << mx.size() << "B -> " << out.size() << "B (" << ms << "ms) ===\n";

@@ -24,6 +24,7 @@ struct Config {
     std::string aesSessionsPath;       // default: <dataDir>/gateway_aes_sessions.json
     int threadPool = 8;
     bool logRequests = true;
+    bool debugGatewayDump = false;     // 把网关请求/响应明文写入数据目录（仅调试用）
     std::string clientInstallDir;      // Steam install root, e.g. D:\SteamLibrary\steamapps\common\BlueArchive
     bool autoPatchClientMetadata = false; // splice our gateway RSA key into global-metadata.dat at startup
 

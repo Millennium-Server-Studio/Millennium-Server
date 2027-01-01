@@ -395,8 +395,8 @@ std::string Gateway::process(const Bytes& mx) {
     }
     if (outerName.empty()) return fail(kErrServerFailedToHandleRequest);
 
-    {
-        // Append the decoded request plaintext to the data dir for offline analysis.
+    if (config_.debugGatewayDump) {
+        // 仅调试时把解码后的请求明文写入数据目录，便于离线分析。
         std::ofstream gl(config_.dataDir + "/gateway_log.txt", std::ios::binary | std::ios::app);
         if (gl) {
             gl << "REQ[" << protocol << "/" << outerName << "]: " << request.dump() << "\n";
